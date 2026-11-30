@@ -201,7 +201,7 @@ textarea { resize: vertical; min-height: 70px; }
 <div style="display:flex;gap:6px"><button type="button" class="btn-rojo" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoCreador()">📹<br>TRANSMITIR</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoEspectador()">👀<br>VER LIVE</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoInvitadoCamara()">🎥<br>CAMARA</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoInvitadoAudio()">🎤<br>MICROFONO</button></div>
 <p id="estadoCam" style="margin-top:10px;font-weight:bold">Sin camara - Elige Transmitir, Ver o Unirte</p><p id="contadorLive" style="font-size:13px;color:#aaa">En vivo: 1 persona</p>
 <button type="button" class="btn-gris" style="width:100%;margin-top:6px" onclick="salirDeLive()">⛔ Terminar / Salir de Live</button>
-<div class="vivoWrap"><div id="videoPrincipal" class="videoBox videoGrid"></div><div id="listaComentarios"></div><div class="fila cajaEscribir"><input id="inputComentario" placeholder="Escribe un comentario..."><button type="button" class="btn-rojo" onclick="enviarComentario()">Enviar</button><button type="button" class="btn-gift" onclick="toggleRegalos()">🎁</button><button type="button" class="btn-gris" onclick="abrirCompartir()">↗</button></div>
+<div class="vivoWrap"><div id="videoPrincipal" class="videoBox videoGrid"></div><div id="listaComentarios"></div><div class="fila cajaEscribir"><input id="inputComentario" placeholder="Escribe un comentario..." enterkeyhint="send" onkeydown="if(event.key==='Enter'){event.preventDefault();enviarComentario();}"><button type="button" class="btn-rojo" onclick="enviarComentario()">Enviar</button><button type="button" class="btn-gift" onclick="toggleRegalos()">🎁</button><button type="button" class="btn-gris" onclick="abrirCompartir()">↗</button></div>
 <div id="giftPanel" class="gift-panel"><div style="display:flex;justify-content:space-between"><b>Regalos - Monedas: <span id="monedasPanel">500</span></b><button type="button" onclick="toggleRegalos()" style="background:transparent;color:#fff">✖️</button></div><div class="gift-grid" style="margin-top:10px"><div class="gift-item" onclick="enviarRegalo('Corazon',10)"><span>❤️</span>Corazon<br><small>10</small></div><div class="gift-item" onclick="enviarRegalo('Rosa',20)"><span>🌹</span>Rosa<br><small>20</small></div><div class="gift-item" onclick="enviarRegalo('Fuego',50)"><span>🔥</span>Fuego<br><small>50</small></div><div class="gift-item" onclick="enviarRegalo('Diamante',100)"><span>💎</span>Diamante<br><small>100</small></div><div class="gift-item" onclick="enviarRegalo('Corona',200)"><span>👑</span>Corona<br><small>200</small></div><div class="gift-item" onclick="enviarRegalo('Cohete',300)"><span>🚀</span>Cohete<br><small>300</small></div><div class="gift-item" onclick="enviarRegalo('Leon',500)"><span>🦁</span>Leon<br><small>500</small></div><div class="gift-item" onclick="enviarRegalo('Universo',1000)"><span>🌌</span>Universo<br><small>1000</small></div></div><button type="button" class="btn-rojo" style="margin-top:10px" onclick="abrirComprarMonedas()">Recargar monedas</button></div></div>
 </div>
 </div>
@@ -486,7 +486,7 @@ async function guardarPerfil() {
   }
   alert('Perfil guardado');
   cargarPerfil();
-  actualizarInfoLive();
+  actualizarInfoLive(); 
 }
 document.getElementById('inputFotoPerfil').addEventListener('change', async function(e) {
   var file = e.target.files[0];
@@ -829,7 +829,7 @@ function copiarLink() {
 }
 function cerrarCompartir() {
   document.getElementById('shareModal').classList.remove('show');
-}
+}  
 function abrirFotoGrande(src) {
   document.getElementById('imgFotoGrande').src = src;
   document.getElementById('modalFoto').classList.add('show');
