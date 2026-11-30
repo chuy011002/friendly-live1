@@ -858,13 +858,16 @@ async function salirDeLive() {
     if (pistaLocalAudio) { pistaLocalAudio.stop(); pistaLocalAudio.close(); pistaLocalAudio = null; }
     if (clienteAgora) { await clienteAgora.leave(); clienteAgora = null; }
   } catch (e) {}
-  if (miRolLive === 'creador' && miCanalLiveActual) {
-    try { await dbFirebase.ref('lives/' + miCanalLiveActual).remove(); } catch (e) {}
-  }
   if (miCanalLiveActual) {
     try { dbFirebase.ref('comentarios_live/' + miCanalLiveActual).off(); } catch (e) {}
   }
+  // Si yo soy el creador, borro los comentarios de mi live al terminar
+  if (miRolLive === 'creador' && miCanalLiveActual) {
+    try { await dbFirebase.ref('lives/' + miCanalLiveActual).remove(); } catch (e) {}
+    try { await dbFirebase.ref('comentarios_live/' + miCanalLiveActual).remove(); } catch (e) {}
+  }
   document.getElementById('videoPrincipal').innerHTML = '';
+  document.getElementById('listaComentarios').innerHTML = '';
   document.getElementById('estadoCam').textContent = 'Sin camara - Elige Transmitir, Ver o Unirte';
   estoyEnLive = false;
   miCanalLiveActual = '';
