@@ -23,15 +23,14 @@ firebase.initializeApp(firebaseConfig);
 var authFirebase = firebase.auth();
 var dbFirebase = firebase.database();
 var APP_ID_AGORA = "98c829d949744dae8cf887fdb05ff7bb";
-
 function uidAgora(apodo) {
-  var s = (apodo || localStorage.getItem('apodo') || 'user1').toLowerCase();
+  var s = (apodo || miApodo || 'user1').toLowerCase();
   var h = 0;
   for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
   return 1000 + (h % 900000);
 }
 function obtenerCanal(apodo) {
-  return 'live_' + limpiarApodo(apodo || localStorage.getItem('apodo') || 'general');
+  return 'live_' + limpiarApodo(apodo || miApodo || 'general');
 }
 function obtenerCanalDe(apodo) {
   return 'live_' + limpiarApodo(apodo);
@@ -380,8 +379,15 @@ async function crearCuenta() {
     var datos = { uid: uid, nombre: nombre, apodo: apodo, correo: correo, edad: edad, pais: pais, foto: '', bio: '', monedas: 500, creado: Date.now() };
     await dbFirebase.ref('usuarios/' + uid).set(datos);
     await dbFirebase.ref('apodos/' + apodo).set(uid);
-    localStorage.setItem('apodo', apodo);
-    localStorage.setItem('miUid', uid);
+    // Sin localStorage
+    miApodo = apodo;
+    miUid = uid;
+    miCorreo = correo;
+    miFoto = '';
+    await guardarDato('apodo', apodo);
+    await guardarDato('miUid', uid);
+    await guardarDato('correo', correo);
+    await guardarDato('fotoPerfil', '');
     alert('Cuenta creada! Ahora entra con tu correo');
     cambiarTab('entrar');
   } catch (e) { alert('Error: ' + e.message); }
@@ -435,23 +441,30 @@ async function borrarCuenta() {
     var user = authFirebase.currentUser;
     if (!user) return alert('Vuelve a entrar para borrar');
     var uid = user.uid;
-    var apodo = localStorage.getItem('apodo') || '';
+    var apodo = miApodo || await obtenerDato('apodo') || '';
     await dbFirebase.ref('usuarios/' + uid).remove();
     if (apodo) await dbFirebase.ref('apodos/' + apodo).remove();
     await user.delete();
-    localStorage.clear();
+    miApodo = ''; miUid = ''; miCorreo = ''; miFoto = '';
+    await guardarDato('apodo', '');
+    await guardarDato('miUid', '');
+    await guardarDato('correo', '');
+    await guardarDato('fotoPerfil', '');
     location.reload();
   } catch (e) { alert('Vuelve a entrar y vuelve a intentar borrar: ' + e.message); }
 }
 authFirebase.onAuthStateChanged(async function(user) {
   if (user) {
     miUidFirebase = user.uid;
-    localStorage.setItem('miUid', user.uid);
+    miUid = user.uid;
+    await guardarDato('miUid', user.uid);
     var snap = await dbFirebase.ref('usuarios/' + user.uid).once('value');
     var datos = snap.val() || {};
-    miApodo = datos.apodo || localStorage.getItem('apodo') || '';
-    if (miApodo) localStorage.setItem('apodo', miApodo);
-    if (datos.foto) localStorage.setItem('fotoPerfil', datos.foto);
+    miApodo = datos.apodo || miApodo || await obtenerDato('apodo') || '';
+    miFoto = datos.foto || miFoto || await obtenerDato('fotoPerfil') || '';
+    miCorreo = datos.correo || miCorreo || await obtenerDato('correo') || '';
+    if (miApodo) await guardarDato('apodo', miApodo);
+    if (miFoto) await guardarDato('fotoPerfil', miFoto);
     if (datos.monedas != null) monedasActuales = datos.monedas;
     if (miApodo) { try { await dbFirebase.ref('apodos/' + limpiarApodo(miApodo)).set(user.uid); } catch (e) {} }
     document.getElementById('pantallaLogin').classList.remove('show');
@@ -463,10 +476,8 @@ authFirebase.onAuthStateChanged(async function(user) {
     document.getElementById('topNav').classList.remove('show');
   }
 });
-</script>
-<script>
 async function cargarPerfil() {
-  var uid = localStorage.getItem('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
+  var uid = miUid || await obtenerDato('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
   if (!uid) return;
   var snap = await dbFirebase.ref('usuarios/' + uid).once('value');
   var d = snap.val() || {};
@@ -476,10 +487,13 @@ async function cargarPerfil() {
   document.getElementById('inputApodoPerfil').value = d.apodo || '';
   document.getElementById('statMonedas').textContent = d.monedas != null ? d.monedas : 500;
   document.getElementById('monedasPanel').textContent = d.monedas != null ? d.monedas : 500;
-  var foto = d.foto || '';
+  var foto = d.foto || miFoto || await obtenerDato('fotoPerfil') || '';
+  // Sincroniza la foto con la variable global
+  miFoto = foto;
+  if (foto) await guardarDato('fotoPerfil', foto);
   var img = document.getElementById('fotoPerfilGrande');
   var vacia = document.getElementById('fotoPerfilGrandeVacia');
-  if (foto) { img.src = foto; img.style.display = 'block'; vacia.style.display = 'none'; }
+  if (foto) { img.src = foto; img.style.display = 'block'; vacia.style.display = 'none'; } else { img.style.display = 'none'; vacia.style.display = 'block'; }
   var snapPosts = await dbFirebase.ref('posts').orderByChild('uid').equalTo(uid).once('value');
   var html = '';
   snapPosts.forEach(function(c) {
@@ -536,13 +550,13 @@ document.getElementById('inputArchivoPost').addEventListener('change', function(
   if (e.target.files[0]) document.getElementById('nombreArchivoPost').textContent = 'Archivo: ' + e.target.files[0].name;
 });
 async function publicarPost() {
-  var uid = localStorage.getItem('miUid');
+  var uid = miUid || await obtenerDato('miUid');
   if (!uid) return alert('Entra primero');
   var texto = document.getElementById('inputPost').value.trim();
   var tipo = document.getElementById('tipoPost').value;
   var file = document.getElementById('inputArchivoPost').files[0];
-  var apodo = localStorage.getItem('apodo') || '';
-  var foto = localStorage.getItem('fotoPerfil') || '';
+  var apodo = miApodo || await obtenerDato('apodo') || '';
+  var foto = miFoto || await obtenerDato('fotoPerfil') || '';
   function guardar(imagen) {
     dbFirebase.ref('posts').push({ uid: uid, apodo: apodo, foto: foto, texto: texto, tipo: tipo, imagen: imagen || '', fecha: Date.now(), likes: 0 }).then(function() {
       document.getElementById('inputPost').value = '';
@@ -589,7 +603,7 @@ async function buscarEnInicio() {
 
   try {
     var snap = await dbFirebase.ref('usuarios').once('value');
-    var miUid = localStorage.getItem('miUid') || '';
+    var uidMio = miUid || await obtenerDato('miUid') || '';
     
     // La fuente de verdad: 1 usuario por apodo normalizado
     // No por llave de Firebase, porque esas llaves están sucias con push()
@@ -599,7 +613,7 @@ async function buscarEnInicio() {
       var u = c.val() || {};
       // Si el usuario no tiene uid guardado, usamos la llave
       var uid = u.uid || c.key;
-      if (uid === miUid) return;
+      if (uid === uidMio) return;
 
       // Normalizar DE VERDAD: sin @, sin espacios, en minúsculas
       // Así " @Chuy ", "@chuy" y "chuy" son el mismo
@@ -633,10 +647,10 @@ async function buscarEnInicio() {
   }
 }
 async function seguirUsuario(uidOtro, apodoOtro) {
-  var miUid = localStorage.getItem('miUid');
-  if (!miUid) return alert('Entra primero');
-  await dbFirebase.ref('seguidores/' + uidOtro + '/' + miUid).set(true);
-  await dbFirebase.ref('seguidos/' + miUid + '/' + uidOtro).set(true);
+  var uidMio = miUid || await obtenerDato('miUid');
+  if (!uidMio) return alert('Entra primero');
+  await dbFirebase.ref('seguidores/' + uidOtro + '/' + uidMio).set(true);
+  await dbFirebase.ref('seguidos/' + uidMio + '/' + uidOtro).set(true);
   alert('Ahora sigues a @' + apodoOtro);
 }
 function cargarLivesDemo() {
@@ -659,11 +673,11 @@ async function buscarAmigo() {
   cont.innerHTML = '<p style="color:#aaa">Buscando...</p>';
   try {
     var snap = await dbFirebase.ref('usuarios').once('value');
-    var miUid = localStorage.getItem('miUid') || '';
+    var uidMio = miUid || await obtenerDato('miUid') || '';
     var html = '';
     snap.forEach(function(c) {
       var u = c.val() || {};
-      if (c.key === miUid) return;
+      if (c.key === uidMio) return;
       var ap = limpiarBusqueda(u.apodo || '');
       var nom = limpiarBusqueda(u.nombre || '');
       if (ap.includes(q) || nom.includes(q)) {
@@ -675,18 +689,19 @@ async function buscarAmigo() {
 }
 async function cargarAmigos() {
   var user = authFirebase.currentUser;
-  var miUid = user ? user.uid : localStorage.getItem('miUid');
-  if (!miUid) return;
-  localStorage.setItem('miUid', miUid);
+  var uidMio = user ? user.uid : (miUid || await obtenerDato('miUid'));
+  if (!uidMio) return;
+  miUid = uidMio;
+  await guardarDato('miUid', uidMio);
   try {
     var snap = await dbFirebase.ref('chats').once('value');
     var html = '';
     var promesas = [];
     snap.forEach(function(c) {
       var id = c.key;
-      if (!id.includes(miUid)) return;
+      if (!id.includes(uidMio)) return;
       var partes = id.split('_');
-      var otroUid = partes[0] === miUid ? partes[1] : partes[0];
+      var otroUid = partes[0] === uidMio ? partes[1] : partes[0];
       promesas.push(
         dbFirebase.ref('usuarios/' + otroUid).once('value').then(function(snapU) {
           var u = snapU.val() || {};
@@ -699,7 +714,7 @@ async function cargarAmigos() {
     document.getElementById('listaAmigos').innerHTML = html;
     document.getElementById('sinAmigos').style.display = html ? 'none' : 'block';
   } catch (e) { console.log(e); }
-  var snapSeg = await dbFirebase.ref('seguidores/' + miUid).once('value');
+  var snapSeg = await dbFirebase.ref('seguidores/' + uidMio).once('value');
   var html2 = '';
   var prom2 = [];
   snapSeg.forEach(function(c) {
@@ -712,8 +727,8 @@ async function cargarAmigos() {
   document.getElementById('listaSeguidores').innerHTML = html2 || '<p style="color:#aaa">Nadie te sigue aun</p>';
 }
 function idChatCon(otroUid) {
-  var miUid = (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || localStorage.getItem('miUid') || '';
-  var a = String(miUid || '');
+  var uidMio = (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || miUid || '';
+  var a = String(uidMio || '');
   var b = String(otroUid || '');
   if (!a || !b) return '';
   return a < b ? a + '_' + b : b + '_' + a;
@@ -741,10 +756,10 @@ function escucharChat() {
   dbFirebase.ref('chats/' + chatActualId + '/mensajes').off();
   dbFirebase.ref('chats/' + chatActualId + '/mensajes').limitToLast(50).on('value', function(snap) {
     var html = '';
-    var miUid = localStorage.getItem('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
+    var uidMio = miUid || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
     snap.forEach(function(c) {
       var m = c.val();
-      var mio = m.de === miUid;
+      var mio = m.de === uidMio;
       html += '<div class="msg ' + (mio ? 'mio' : '') + '"><b style="font-size:11px">' + escaparHTML(m.apodo || '') + '</b><br>' + escaparHTML(m.texto || '') + (m.imagen ? '<img src="' + m.imagen + '">' : '') + '</div>';
     });
     document.getElementById('chatBox').innerHTML = html;
@@ -754,25 +769,27 @@ function escucharChat() {
 async function enviarMensajeChat() {
   var texto = document.getElementById('inputMensajeChat').value.trim();
   if (!texto || !chatActualId || !chatActualOtroUid) return;
-  var miUid = localStorage.getItem('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
-  var miApodo = localStorage.getItem('apodo') || '';
-  await dbFirebase.ref('chats/' + chatActualId + '/mensajes').push({ de: miUid, apodo: miApodo, texto: texto, fecha: Date.now() });
+  var uidMio = miUid || await obtenerDato('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
+  var apodoMio = miApodo || await obtenerDato('apodo') || '';
+  await dbFirebase.ref('chats/' + chatActualId + '/mensajes').push({ de: uidMio, apodo: apodoMio, texto: texto, fecha: Date.now() });
   document.getElementById('inputMensajeChat').value = '';
-  await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '💬 @' + miApodo + ': ' + texto, deUid: miUid, deApodo: miApodo, chatId: chatActualId, tipo: 'mensaje', fecha: Date.now() });
+  await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '💬 @' + apodoMio + ': ' + texto, deUid: uidMio, deApodo: apodoMio, chatId: chatActualId, tipo: 'mensaje', fecha: Date.now() });
 }
 document.getElementById('inputFotoChat').addEventListener('change', function(e) {
   var file = e.target.files[0];
   if (!file || !chatActualId) return;
   var r = new FileReader();
   r.onload = async function() {
-    await dbFirebase.ref('chats/' + chatActualId + '/mensajes').push({ de: localStorage.getItem('miUid'), apodo: localStorage.getItem('apodo') || '', texto: '📷 Foto', imagen: r.result, fecha: Date.now() });
-    await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '📷 @' + (localStorage.getItem('apodo') || '') + ' te mando una foto', deUid: localStorage.getItem('miUid'), deApodo: localStorage.getItem('apodo') || '', chatId: chatActualId, tipo: 'mensaje', fecha: Date.now() });
+    var uidMio = miUid || await obtenerDato('miUid') || '';
+    var apodoMio = miApodo || await obtenerDato('apodo') || '';
+    await dbFirebase.ref('chats/' + chatActualId + '/mensajes').push({ de: uidMio, apodo: apodoMio, texto: '📷 Foto', imagen: r.result, fecha: Date.now() });
+    await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '📷 @' + apodoMio + ' te mando una foto', deUid: uidMio, deApodo: apodoMio, chatId: chatActualId, tipo: 'mensaje', fecha: Date.now() });
   };
   r.readAsDataURL(file);
 });
-function escucharNotificaciones(miUid) {
-  dbFirebase.ref('llamadas/' + miUid).off();
-  dbFirebase.ref('llamadas/' + miUid).on('value', function(snap) {
+function escucharNotificaciones(uidMio) {
+  dbFirebase.ref('llamadas/' + uidMio).off();
+  dbFirebase.ref('llamadas/' + uidMio).on('value', function(snap) {
     var d = snap.val();
     if (!d || !d.activa) {
       document.getElementById('modalLlamada').classList.remove('show');
@@ -784,11 +801,11 @@ function escucharNotificaciones(miUid) {
     document.getElementById('textoLlamadaEntrante').textContent = (d.tipo === 'video' ? 'Llamada de video' : 'Llamada de audio');
     document.getElementById('modalLlamada').classList.add('show');
   });
-  dbFirebase.ref('notis/' + miUid).off();
-  dbFirebase.ref('notis/' + miUid).on('child_added', function(snap) {
+  dbFirebase.ref('notis/' + uidMio).off();
+  dbFirebase.ref('notis/' + uidMio).on('child_added', function(snap) {
     var n = snap.val();
     if (!n) return;
-    if (n.deUid === miUid) return;
+    if (n.deUid === uidMio) return;
     sonar();
     if (n.tipo === 'llamada') return;
     mostrarBanner(n.texto || 'Nueva notificacion', n.chatId, n.deUid, n.deApodo);
@@ -801,7 +818,7 @@ function irANotificacion() {
 async function enviarComentario() {
   var texto = document.getElementById('inputComentario').value.trim();
   if (!texto) return;
-  var apodo = localStorage.getItem('apodo') || 'anon';
+  var apodo = miApodo || await obtenerDato('apodo') || 'anon';
   var canal = miCanalLiveActual || obtenerCanal();
   await dbFirebase.ref('comentarios_live/' + canal).push({ apodo: apodo, texto: texto, fecha: Date.now() });
   document.getElementById('inputComentario').value = '';
@@ -821,7 +838,7 @@ function toggleRegalos() {
   document.getElementById('giftPanel').classList.toggle('show');
 }
 async function enviarRegalo(nombre, costo) {
-  var uid = localStorage.getItem('miUid');
+  var uid = miUid || await obtenerDato('miUid');
   if (!uid) return alert('Entra primero');
   if (monedasActuales < costo) return alert('No tienes suficientes monedas. Recarga!');
   monedasActuales -= costo;
@@ -829,7 +846,8 @@ async function enviarRegalo(nombre, costo) {
   document.getElementById('monedasPanel').textContent = monedasActuales;
   document.getElementById('statMonedas').textContent = monedasActuales;
   var canal = miCanalLiveActual || obtenerCanal();
-  await dbFirebase.ref('comentarios_live/' + canal).push({ apodo: localStorage.getItem('apodo') || '', texto: 'mando regalo ' + nombre + ' 🎁', fecha: Date.now() });
+  var apodoMio = miApodo || await obtenerDato('apodo') || '';
+  await dbFirebase.ref('comentarios_live/' + canal).push({ apodo: apodoMio, texto: 'mando regalo ' + nombre + ' 🎁', fecha: Date.now() });
   alert('Mandaste ' + nombre + '!');
   toggleRegalos();
 }
@@ -837,7 +855,7 @@ function abrirComprarMonedas() {
   document.getElementById('modalComprar').classList.add('show');
 }
 async function comprarMonedas(cant) {
-  var uid = localStorage.getItem('miUid');
+  var uid = miUid || await obtenerDato('miUid');
   if (!uid) return;
   monedasActuales += cant;
   await dbFirebase.ref('usuarios/' + uid).update({ monedas: monedasActuales });
@@ -882,7 +900,6 @@ function actualizarContadorLive() {
   document.getElementById('contadorLive').textContent = 'En vivo: ' + (n || 1) + ' persona' + (n === 1 ? '' : 's');
 }
 async function salirDeLive() {
-  // Guardamos el canal antes de borrarlo de la variable
   var canalParaBorrar = miCanalLiveActual;
   try {
     if (pistaLocalVideo) { pistaLocalVideo.stop(); pistaLocalVideo.close(); pistaLocalVideo = null; }
@@ -892,9 +909,8 @@ async function salirDeLive() {
   if (canalParaBorrar) {
     try { dbFirebase.ref('comentarios_live/' + canalParaBorrar).off(); } catch (e) {}
   }
-  // Reiniciar comentarios cada que apaga - solo si yo soy el creador
   if (miRolLive === 'creador' && canalParaBorrar) {
-    try { await dbFirebase.ref('libes/' + canalParaBorrar).remove(); } catch (e) {}
+    try { await dbFirebase.ref('lives/' + canalParaBorrar).remove(); } catch (e) {}
     try { await dbFirebase.ref('comentarios_live/' + canalParaBorrar).remove(); } catch (e) {}
   }
   document.getElementById('videoPrincipal').innerHTML = '';
@@ -908,20 +924,18 @@ function verLiveDe(apodo) {
   mostrar('vivo');
   unirmeComoEspectador(obtenerCanalDe(apodo), apodo);
 }
-// *** ESTA ES LA FUNCION QUE FALTABA - YA AGREGADA ***
 async function unirmeComoCreador() {
   await salirDeLive();
   var canalDestino = obtenerCanal();
-  // Reiniciar comentarios cada que prende
   try { await dbFirebase.ref('comentarios_live/' + canalDestino).remove(); } catch(e) {}
   document.getElementById('listaComentarios').innerHTML = '';
-  var apodo = localStorage.getItem('apodo') || 'yo';
-  var miUid = uidAgora(apodo);
+  var apodo = miApodo || await obtenerDato('apodo') || 'yo';
+  var uidAgoraMio = uidAgora(apodo);
   miCanalLiveActual = canalDestino;
   miRolLive = 'creador';
   document.getElementById('estadoCam').textContent = 'Prendiendo camara en ' + canalDestino + '...';
   try {
-    var token = await obtenerToken(canalDestino, miUid);
+    var token = await obtenerToken(canalDestino, uidAgoraMio);
     clienteAgora = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
     clienteAgora.on('user-published', async function(user, mediaType) {
       await clienteAgora.subscribe(user, mediaType);
@@ -939,10 +953,10 @@ async function unirmeComoCreador() {
       actualizarContadorLive();
     });
     await clienteAgora.setClientRole('host');
-    await clienteAgora.join(APP_ID_AGORA, canalDestino, token, miUid);
+    await clienteAgora.join(APP_ID_AGORA, canalDestino, token, uidAgoraMio);
     pistaLocalAudio = await AgoraRTC.createMicrophoneAudioTrack();
     pistaLocalVideo = await AgoraRTC.createCameraVideoTrack();
-    var tile = crearTile(miUid, apodo);
+    var tile = crearTile(uidAgoraMio, apodo);
     tile.innerHTML = '';
     pistaLocalVideo.play(tile);
     await clienteAgora.publish([pistaLocalAudio, pistaLocalVideo]);
@@ -959,12 +973,12 @@ async function unirmeComoCreador() {
 async function unirmeComoEspectador(canalForzado, apodoForzado) {
   await salirDeLive();
   var canalDestino = canalForzado || obtenerCanal();
-  var apodo = localStorage.getItem('apodo') || 'anon';
-  var miUid = uidAgora(apodo) + 500000;
+  var apodo = miApodo || await obtenerDato('apodo') || 'anon';
+  var uidAgoraMio = uidAgora(apodo) + 500000;
   miCanalLiveActual = canalDestino;
   document.getElementById('estadoCam').textContent = 'Entrando como espectador a ' + canalDestino + '...';
   try {
-    var token = await obtenerToken(canalDestino, miUid);
+    var token = await obtenerToken(canalDestino, uidAgoraMio);
     clienteAgora = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
     clienteAgora.on('user-published', async function(user, mediaType) {
       await clienteAgora.subscribe(user, mediaType);
@@ -991,7 +1005,7 @@ async function unirmeComoEspectador(canalForzado, apodoForzado) {
       actualizarContadorLive();
     });
     await clienteAgora.setClientRole('audience');
-    await clienteAgora.join(APP_ID_AGORA, canalDestino, token, miUid);
+    await clienteAgora.join(APP_ID_AGORA, canalDestino, token, uidAgoraMio);
     estoyEnLive = true;
     miRolLive = 'espectador';
     document.getElementById('estadoCam').textContent = '👀 Viendo live ' + canalDestino;
@@ -1001,12 +1015,12 @@ async function unirmeComoEspectador(canalForzado, apodoForzado) {
 }
 async function unirmeComoInvitadoCamara() {
   var canalDestino = miCanalLiveActual || obtenerCanal();
-  var apodo = localStorage.getItem('apodo') || 'yo';
-  var miUid = uidAgora(apodo) + 700000;
+  var apodo = miApodo || await obtenerDato('apodo') || 'yo';
+  var uidAgoraMio = uidAgora(apodo) + 700000;
   document.getElementById('estadoCam').textContent = 'Uniendote con camara a ' + canalDestino + '...';
   try {
     if (!clienteAgora) {
-      var token0 = await obtenerToken(canalDestino, miUid);
+      var token0 = await obtenerToken(canalDestino, uidAgoraMio);
       clienteAgora = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
       clienteAgora.on('user-published', async function(user, mediaType) {
         await clienteAgora.subscribe(user, mediaType);
@@ -1015,12 +1029,12 @@ async function unirmeComoInvitadoCamara() {
         actualizarContadorLive();
       });
       await clienteAgora.setClientRole('host');
-      await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, miUid);
+      await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, uidAgoraMio);
       miCanalLiveActual = canalDestino;
     }
     pistaLocalAudio = await AgoraRTC.createMicrophoneAudioTrack();
     pistaLocalVideo = await AgoraRTC.createCameraVideoTrack();
-    var tile = crearTile(miUid, apodo);
+    var tile = crearTile(uidAgoraMio, apodo);
     tile.innerHTML = '';
     pistaLocalVideo.play(tile);
     await clienteAgora.publish([pistaLocalAudio, pistaLocalVideo]);
@@ -1031,12 +1045,12 @@ async function unirmeComoInvitadoCamara() {
 }
 async function unirmeComoInvitadoAudio() {
   var canalDestino = miCanalLiveActual || obtenerCanal();
-  var apodo = localStorage.getItem('apodo') || 'yo';
-  var miUid = uidAgora(apodo) + 800000;
+  var apodo = miApodo || await obtenerDato('apodo') || 'yo';
+  var uidAgoraMio = uidAgora(apodo) + 800000;
   document.getElementById('estadoCam').textContent = 'Uniendote con microfono a ' + canalDestino + '...';
   try {
     if (!clienteAgora) {
-      var token0 = await obtenerToken(canalDestino, miUid);
+      var token0 = await obtenerToken(canalDestino, uidAgoraMio);
       clienteAgora = AgoraRTC.createClient({ mode: 'live', codec: 'vp8' });
       clienteAgora.on('user-published', async function(user, mediaType) {
         await clienteAgora.subscribe(user, mediaType);
@@ -1045,13 +1059,13 @@ async function unirmeComoInvitadoAudio() {
         actualizarContadorLive();
       });
       await clienteAgora.setClientRole('host');
-      await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, miUid);
+      await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, uidAgoraMio);
       miCanalLiveActual = canalDestino;
     }
     pistaLocalAudio = await AgoraRTC.createMicrophoneAudioTrack();
-    var tile = crearTile(miUid, apodo);
+    var tile = crearTile(uidAgoraMio, apodo);
     tile.innerHTML = '<div class="avatar">🎤</div>';
-    await clienteAgora.publish([pistaLocalAudio]);
+    await clienteAgora.publish([pistaLlamadaAudio]);
     document.getElementById('estadoCam').textContent = '🎤 En vivo con microfono en ' + canalDestino;
     escucharComentariosLive(canalDestino);
     actualizarContadorLive();
@@ -1061,11 +1075,11 @@ async function iniciarLlamadaVideo() { iniciarLlamada('video'); }
 async function iniciarLlamadaAudio() { iniciarLlamada('audio'); }
 async function iniciarLlamada(tipo) {
   if (!chatActualId || !chatActualOtroUid) return alert('Abre un chat primero');
-  var miUid = localStorage.getItem('miUid') || '';
-  var miApodo = localStorage.getItem('apodo') || '';
+  var uidMio = miUid || await obtenerDato('miUid') || '';
+  var apodoMio = miApodo || await obtenerDato('apodo') || '';
   var canal = canalLlamada(chatActualId);
-  await dbFirebase.ref('llamadas/' + chatActualOtroUid).set({ activa: true, deUid: miUid, deApodo: miApodo, chatId: chatActualId, canal: canal, tipo: tipo, fecha: Date.now() });
-  await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '📞 Llamada de @' + miApodo, deUid: miUid, deApodo: miApodo, chatId: chatActualId, tipo: 'llamada', fecha: Date.now() });
+  await dbFirebase.ref('llamadas/' + chatActualOtroUid).set({ activa: true, deUid: uidMio, deApodo: apodoMio, chatId: chatActualId, canal: canal, tipo: tipo, fecha: Date.now() });
+  await dbFirebase.ref('notis/' + chatActualOtroUid).push({ texto: '📞 Llamada de @' + apodoMio, deUid: uidMio, deApodo: apodoMio, chatId: chatActualId, tipo: 'llamada', fecha: Date.now() });
   await entrarALlamada(canal, tipo, true);
 }
 async function aceptarLlamada() {
@@ -1085,13 +1099,13 @@ async function rechazarLlamada() {
   document.getElementById('modalLlamada').classList.remove('show');
   document.getElementById('bannerNoti').style.display = 'none';
   if (d) {
-    var miUid = localStorage.getItem('miUid');
-    await dbFirebase.ref('llamadas/' + miUid).remove();
+    var uidMio = miUid || await obtenerDato('miUid');
+    await dbFirebase.ref('llamadas/' + uidMio).remove();
   }
   notificacionActual = null;
 }
 async function entrarALlamada(canal, tipo, soyQuienLlama) {
-  var apodo = localStorage.getItem('apodo') || 'anon';
+  var apodo = miApodo || await obtenerDato('apodo') || 'anon';
   var miUidLlamada = uidAgora(apodo);
   document.getElementById('llamadaBox').classList.add('show');
   document.getElementById('estadoLlamada').textContent = 'Conectando llamada ' + canal + '...';
@@ -1145,8 +1159,8 @@ async function colgarLlamada() {
   } catch (e) {}
   document.getElementById('llamadaBox').classList.remove('show');
   document.getElementById('llamadaVideos').innerHTML = '';
-  var miUid = localStorage.getItem('miUid');
-  if (miUid) await dbFirebase.ref('llamadas/' + miUid).remove();
+  var uidMio = miUid || await obtenerDato('miUid');
+  if (uidMio) await dbFirebase.ref('llamadas/' + uidMio).remove();
   if (chatActualOtroUid) await dbFirebase.ref('llamadas/' + chatActualOtroUid).remove();
   notificacionActual = null;
 }
