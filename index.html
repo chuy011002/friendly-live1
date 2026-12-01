@@ -27,6 +27,54 @@ function borrarDato(clave) {
   _datosMemoria[clave] = '';
   return Promise.resolve(true);
 }
+async function guardarPerfilEnFirebase() {
+  var uid = miUid || (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || await obtenerDato('miUid');
+  if (!uid) return alert('Entra primero');
+
+  var nombre = document.getElementById('inputNombrePerfil')?.value?.trim() || document.getElementById('nombrePerfil')?.textContent || '';
+  var apodo = document.getElementById('inputApodoPerfil')?.value?.trim() || miApodo || '';
+  var bio = document.getElementById('inputBio')?.value?.trim() || '';
+  var foto = miFoto || '';
+
+  // Limpia el @ si lo pusiste
+  apodo = apodo.replace(/^@/, '');
+
+  await dbFirebase.ref('usuarios/' + uid).update({
+    nombre: nombre,
+    apodo: apodo,
+    bio: bio,
+    foto: foto,
+    correo: miCorreo || '',
+    fechaActualizado: Date.now()
+  });
+
+  miApodo = apodo;
+  await guardarDato('apodo', apodo);
+  alert('Perfil guardado en Firebase ✅');
+  await cargarPerfilDesdeFirebase();
+}
+async function cargarPerfilDesdeFirebase() {
+  var uid = miUid || (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || await obtenerDato('miUid');
+  if (!uid) return;
+  var snap = await dbFirebase.ref('usuarios/' + uid).once('value');
+  var u = snap.val() || {};
+
+  miApodo = u.apodo || '';
+  miCorreo = u.correo || u.email || '';
+  miFoto = u.foto || u.fotoPerfil || '';
+  await guardarDato('apodo', miApodo);
+
+  // Pinta la pantalla
+  var elNombre = document.getElementById('nombrePerfil');
+  var elApodo = document.getElementById('apodoPerfil');
+  var elFoto = document.getElementById('fotoPerfil');
+  var elBio = document.getElementById('inputBio');
+
+  if (elNombre) elNombre.textContent = u.nombre || 'Usuario';
+  if (elApodo) elApodo.textContent = '@' + (u.apodo || 'apodo');
+  if (elFoto && miFoto) elFoto.src = miFoto;
+  if (elBio) elBio.value = u.bio || '';
+ 
 const firebaseConfig = {
   apiKey: "AIzaSyDxs7Vtej-PN9kaFJBOwd7yE7TZjS1i8xI",
   authDomain: "friendly-live-2a3e4.firebaseapp.com",
@@ -427,6 +475,7 @@ async function entrarCuenta() {
     await guardarDato('miUid', uid);
     await guardarDato('correo', correo);
     await guardarDato('fotoPerfil', miFoto);
+    await cargarPerfilDesdeFirebase();
     if (miApodo) { try { await dbFirebase.ref('apodos/' + limpiarApodo(miApodo)).set(uid); } catch (e) {} }
     document.getElementById('pantallaLogin').classList.remove('show');
     document.getElementById('topNav').classList.add('show');
