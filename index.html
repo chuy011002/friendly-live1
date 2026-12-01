@@ -853,18 +853,20 @@ function actualizarContadorLive() {
   document.getElementById('contadorLive').textContent = 'En vivo: ' + (n || 1) + ' persona' + (n === 1 ? '' : 's');
 }
 async function salirDeLive() {
+  // Guardamos el canal antes de borrarlo de la variable
+  var canalParaBorrar = miCanalLiveActual;
   try {
     if (pistaLocalVideo) { pistaLocalVideo.stop(); pistaLocalVideo.close(); pistaLocalVideo = null; }
     if (pistaLocalAudio) { pistaLocalAudio.stop(); pistaLocalAudio.close(); pistaLocalAudio = null; }
     if (clienteAgora) { await clienteAgora.leave(); clienteAgora = null; }
   } catch (e) {}
-  if (miCanalLiveActual) {
-    try { dbFirebase.ref('comentarios_live/' + miCanalLiveActual).off(); } catch (e) {}
+  if (canalParaBorrar) {
+    try { dbFirebase.ref('comentarios_live/' + canalParaBorrar).off(); } catch (e) {}
   }
-  // Si yo soy el creador, borro los comentarios de mi live al terminar
-  if (miRolLive === 'creador' && miCanalLiveActual) {
-    try { await dbFirebase.ref('lives/' + miCanalLiveActual).remove(); } catch (e) {}
-    try { await dbFirebase.ref('comentarios_live/' + miCanalLiveActual).remove(); } catch (e) {}
+  // Reiniciar comentarios cada que apaga - solo si yo soy el creador
+  if (miRolLive === 'creador' && canalParaBorrar) {
+    try { await dbFirebase.ref('libes/' + canalParaBorrar).remove(); } catch (e) {}
+    try { await dbFirebase.ref('comentarios_live/' + canalParaBorrar).remove(); } catch (e) {}
   }
   document.getElementById('videoPrincipal').innerHTML = '';
   document.getElementById('listaComentarios').innerHTML = '';
@@ -877,11 +879,13 @@ function verLiveDe(apodo) {
   mostrar('vivo');
   unirmeComoEspectador(obtenerCanalDe(apodo), apodo);
 }
-
 // *** ESTA ES LA FUNCION QUE FALTABA - YA AGREGADA ***
 async function unirmeComoCreador() {
   await salirDeLive();
   var canalDestino = obtenerCanal();
+  // Reiniciar comentarios cada que prende
+  try { await dbFirebase.ref('comentarios_live/' + canalDestino).remove(); } catch(e) {}
+  document.getElementById('listaComentarios').innerHTML = '';
   var apodo = localStorage.getItem('apodo') || 'yo';
   var miUid = uidAgora(apodo);
   miCanalLiveActual = canalDestino;
