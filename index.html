@@ -9,6 +9,24 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
+// *** BASE - TIENE QUE IR ANTES QUE TODO ***
+var miApodo = '';
+var miCorreo = '';
+var miFoto = '';
+var miUid = '';
+var _datosMemoria = {};
+
+function guardarDato(clave, valor) {
+  _datosMemoria[clave] = valor;
+  return Promise.resolve(true);
+}
+function obtenerDato(clave) {
+  return Promise.resolve(_datosMemoria[clave] || '');
+}
+function borrarDato(clave) {
+  _datosMemoria[clave] = '';
+  return Promise.resolve(true);
+}
 const firebaseConfig = {
   apiKey: "AIzaSyDxs7Vtej-PN9kaFJBOwd7yE7TZjS1i8xI",
   authDomain: "friendly-live-2a3e4.firebaseapp.com",
