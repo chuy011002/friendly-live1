@@ -9,72 +9,92 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
-// *** BASE - TIENE QUE IR ANTES QUE TODO ***
+// *** BASE - TIENE QUE IR ANTES QUE TODO - CORREGIDO ***
 var miApodo = '';
 var miCorreo = '';
 var miFoto = '';
 var miUid = '';
-var _datosMemoria = {};
+var notificacionActual = null;
 
+// CORREGIDO: Ahora si guarda de verdad con localStorage, ya no se borra al recargar
 function guardarDato(clave, valor) {
-  _datosMemoria[clave] = valor;
+  try { localStorage.setItem('friendly_' + clave, valor || ''); } catch(e) {}
   return Promise.resolve(true);
 }
 function obtenerDato(clave) {
-  return Promise.resolve(_datosMemoria[clave] || '');
+  try { return Promise.resolve(localStorage.getItem('friendly_' + clave) || ''); } catch(e) { return Promise.resolve(''); }
 }
 function borrarDato(clave) {
-  _datosMemoria[clave] = '';
+  try { localStorage.removeItem('friendly_' + clave); } catch(e) {}
   return Promise.resolve(true);
 }
+
+// CORREGIDO: Ahora si guarda nombre, apodo, bio y foto. Solo queda UNA funcion de guardar.
 async function guardarPerfilEnFirebase() {
-  var uid = miUid || (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || await obtenerDato('miUid');
+  var uid = miUid || (firebase.auth().currentUser ? firebase.auth().currentUser.uid : '') || await obtenerDato('miUid');
   if (!uid) return alert('Entra primero');
-
-  var nombre = document.getElementById('inputNombrePerfil')?.value?.trim() || document.getElementById('nombrePerfil')?.textContent || '';
+  var nombre = document.getElementById('inputNombrePerfil')?.value?.trim() || '';
   var apodo = document.getElementById('inputApodoPerfil')?.value?.trim() || miApodo || '';
-  var bio = document.getElementById('inputBio')?.value?.trim() || '';
-  var foto = miFoto || '';
-
-  // Limpia el @ si lo pusiste
-  apodo = apodo.replace(/^@/, '');
-
-  await dbFirebase.ref('usuarios/' + uid).update({
-    nombre: nombre,
+  var bio = document.getElementById('inputBioPerfil')?.value?.trim() || '';
+  apodo = limpiarApodo(apodo.replace(/^@/, ''));
+  if (!apodo) return alert('Pon un apodo');
+  // Si cambio apodo, revisar que no exista
+  var snapViejo = await firebase.database().ref('usuarios/' + uid).once('value');
+  var viejo = snapViejo.val() || {};
+  if (apodo !== viejo.apodo) {
+    var existe = await firebase.database().ref('apodos/' + apodo).once('value');
+    if (existe.val() && existe.val() !== uid) return alert('Ese apodo ya existe, elige otro');
+    if (viejo.apodo) await firebase.database().ref('apodos/' + viejo.apodo).remove();
+    await firebase.database().ref('apodos/' + apodo).set(uid);
+  }
+  await firebase.database().ref('usuarios/' + uid).update({
+    nombre: nombre || viejo.nombre || '',
     apodo: apodo,
     bio: bio,
-    foto: foto,
-    correo: miCorreo || '',
+    foto: miFoto || viejo.foto || '',
+    correo: miCorreo || viejo.correo || '',
     fechaActualizado: Date.now()
   });
-
   miApodo = apodo;
   await guardarDato('apodo', apodo);
   alert('Perfil guardado en Firebase ✅');
   await cargarPerfilDesdeFirebase();
+  await actualizarInfoLive();
 }
+
+// CORREGIDO: Solo queda UNA funcion de cargar perfil. Actualiza Perfil Y Live juntos.
 async function cargarPerfilDesdeFirebase() {
-  var uid = miUid || (authFirebase.currentUser ? authFirebase.currentUser.uid : '') || await obtenerDato('miUid');
+  var uid = miUid || (firebase.auth().currentUser ? firebase.auth().currentUser.uid : '') || await obtenerDato('miUid');
   if (!uid) return;
-  var snap = await dbFirebase.ref('usuarios/' + uid).once('value');
+  var snap = await firebase.database().ref('usuarios/' + uid).once('value');
   var u = snap.val() || {};
-
-  miApodo = u.apodo || '';
-  miCorreo = u.correo || u.email || '';
-  miFoto = u.foto || u.fotoPerfil || '';
+  miApodo = u.apodo || miApodo || '';
+  miCorreo = u.correo || u.email || miCorreo || '';
+  miFoto = u.foto || u.fotoPerfil || miFoto || '';
   await guardarDato('apodo', miApodo);
+  if (miFoto) await guardarDato('fotoPerfil', miFoto);
 
-  // Pinta la pantalla
   var elNombre = document.getElementById('nombrePerfil');
   var elApodo = document.getElementById('apodoPerfil');
-  var elFoto = document.getElementById('fotoPerfil');
-  var elBio = document.getElementById('inputBio');
+  var elFoto = document.getElementById('fotoPerfilGrande');
+  var elFotoVacia = document.getElementById('fotoPerfilGrandeVacia');
+  var elBio = document.getElementById('inputBioPerfil');
+  var elBioTexto = document.getElementById('bioPerfil');
+  var elApodoInput = document.getElementById('inputApodoPerfil');
+  var elNombreInput = document.getElementById('inputNombrePerfil');
 
-  if (elNombre) elNombre.textContent = u.nombre || 'Usuario';
+  if (elNombre) elNombre.textContent = u.nombre || u.apodo || 'Usuario';
   if (elApodo) elApodo.textContent = '@' + (u.apodo || 'apodo');
-  if (elFoto && miFoto) elFoto.src = miFoto;
   if (elBio) elBio.value = u.bio || '';
+  if (elBioTexto) elBioTexto.textContent = u.bio || '';
+  if (elApodoInput) elApodoInput.value = u.apodo || '';
+  if (elNombreInput) elNombreInput.value = u.nombre || '';
+  if (elFoto && miFoto) {
+    elFoto.src = miFoto;
+    elFoto.style.display = 'block';
+    if (elFotoVacia) elFotoVacia.style.display = 'none';
   }
+}
 const firebaseConfig = {
   apiKey: "AIzaSyDxs7Vtej-PN9kaFJBOwd7yE7TZjS1i8xI",
   authDomain: "friendly-live-2a3e4.firebaseapp.com",
@@ -91,6 +111,13 @@ var dbFirebase = firebase.database();
 var APP_ID_AGORA = "98c829d949744dae8cf887fdb05ff7bb";
 function uidAgora(apodo) {
   var s = (apodo || miApodo || 'user1').toLowerCase();
+  var h = 0;
+  for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
+  return 1000 + (h % 900000);
+}
+// CORREGIDO: UID de llamada usa uid de Firebase, ya no choca si 2 se llaman igual
+function uidAgoraLlamada(uidFirebase) {
+  var s = String(uidFirebase || 'user1');
   var h = 0;
   for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
   return 1000 + (h % 900000);
@@ -129,6 +156,7 @@ function sonar() {
 }
 function mostrarBanner(texto, chatId, deUid, deApodo) {
   var b = document.getElementById('bannerNoti');
+  if (!b) return;
   b.textContent = texto;
   b.style.display = 'block';
   notificacionActual = { chatId: chatId, deUid: deUid, deApodo: deApodo };
@@ -258,11 +286,11 @@ textarea { resize: vertical; min-height: 70px; }
 <div class="card"><textarea id="inputPost" placeholder="Que estas pensando?"></textarea><select id="tipoPost"><option value="foto">Publicacion / Foto</option><option value="video">Video</option><option value="historia">Historia</option><option value="nota">Nota</option></select><label class="btn-gris" style="display:block;text-align:center;cursor:pointer">Subir foto / video<input type="file" id="inputArchivoPost" accept="image/*,video/*" style="display:none"></label><span id="nombreArchivoPost" style="font-size:12px;color:#aaa"></span><button type="button" id="btnPublicar" class="btn-rojo" onclick="publicarPost()">Publicar</button></div>
 <div id="feed"></div><button type="button" class="btn-gris" style="width:100%" onclick="cargarFeed()">Actualizar feed</button>
 </div>
-
 <div id="pantallaVivo" class="pantalla">
 <h2>En Vivo</h2>
 <div class="card">
-<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><img id="fotoPerfilLive" src="" onclick="if(this.src) abrirFotoGrande(this.src)" class="foto-click" style="width:48px;height:48px;border-radius:50%;object-fit:cover;background:#2a2a33;display:none"><div id="fotoPerfilLiveVacia" style="width:48px;height:48px;border-radius:50%;background:#2a2a33;display:flex;align-items:center;justify-content:center;font-size:22px">👤</div><div style="flex:1;min-width:0"><div id="apodoLive" style="font-weight:900;font-size:17px">@chuy</div><div style="font-size:12px;color:#aaa">Cada live es su propio canal</div></div><button type="button" class="btn-gris" style="width:auto;padding:8px 12px;font-size:12px" onclick="abrirCompartir()">Compartir</button></div>
+<!-- CORREGIDO: Ya no dice @chuy quemado, ahora dice @apodo y se llena con actualizarInfoLive() -->
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><img id="fotoPerfilLive" src="" onclick="if(this.src) abrirFotoGrande(this.src)" class="foto-click" style="width:48px;height:48px;border-radius:50%;object-fit:cover;background:#2a2a33;display:none"><div id="fotoPerfilLiveVacia" style="width:48px;height:48px;border-radius:50%;background:#2a2a33;display:flex;align-items:center;justify-content:center;font-size:22px">👤</div><div style="flex:1;min-width:0"><div id="apodoLive" style="font-weight:900;font-size:17px">@apodo</div><div style="font-size:12px;color:#aaa">Cada live es su propio canal</div></div><button type="button" class="btn-gris" style="width:auto;padding:8px 12px;font-size:12px" onclick="abrirCompartir()">Compartir</button></div>
 <div style="display:flex;gap:6px"><button type="button" class="btn-rojo" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoCreador()">📹<br>TRANSMITIR</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoEspectador()">👀<br>VER LIVE</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoInvitadoCamara()">🎥<br>CAMARA</button><button type="button" class="btn-gris" style="flex:1;padding:10px 4px;font-size:12px" onclick="unirmeComoInvitadoAudio()">🎤<br>MICROFONO</button></div>
 <p id="estadoCam" style="margin-top:10px;font-weight:bold">Sin camara - Elige Transmitir, Ver o Unirte</p><p id="contadorLive" style="font-size:13px;color:#aaa">En vivo: 1 persona</p>
 <button type="button" class="btn-gris" style="width:100%;margin-top:6px" onclick="salirDeLive()">⛔ Terminar / Salir de Live</button>
@@ -280,11 +308,15 @@ textarea { resize: vertical; min-height: 70px; }
 <div id="fotoPerfilGrandeVacia" style="width:100px;height:100px;border-radius:50%;background:#2a2a33;display:flex;align-items:center;justify-content:center;font-size:40px;margin:0 auto">👤</div>
 <h3 id="nombrePerfil" style="margin-top:10px">Usuario</h3>
 <p id="apodoPerfil" style="color:#aaa">@apodo</p>
+<!-- CORREGIDO: Ahora si se muestra la bio -->
+<p id="bioPerfil" style="color:#ccc;font-size:13px;margin:8px 0"></p>
 <div class="stats"><div><b id="statSeguidores">0</b><span>Seguidores</span></div><div><b id="statSeguidos">0</b><span>Seguidos</span></div><div><b id="statMonedas">500</b><span>Monedas</span></div></div>
 <label class="btn-gris" style="display:block;text-align:center;cursor:pointer;margin-top:10px">Cambiar foto de perfil<input type="file" id="inputFotoPerfil" accept="image/*" style="display:none"></label>
+<!-- CORREGIDO: Faltaba este input, por eso nunca se guardaba el nombre -->
+<input id="inputNombrePerfil" placeholder="Tu nombre completo">
 <input id="inputBioPerfil" placeholder="Tu biografia...">
 <input id="inputApodoPerfil" placeholder="Cambiar apodo">
-<button type="button" class="btn-rojo" onclick="guardarPerfil()">Guardar perfil</button>
+<button type="button" class="btn-rojo" onclick="guardarPerfilEnFirebase()">Guardar perfil</button>
 </div>
 <div class="card">
 <h3>Ajustes</h3>
@@ -363,16 +395,15 @@ textarea { resize: vertical; min-height: 70px; }
 <img id="imgFotoGrande" src="">
 <button type="button" class="btn-rojo cerrar" onclick="document.getElementById('modalFoto').classList.remove('show')">Cerrar</button>
 </div>
-
 <script>
+// CORREGIDO: Ya NO volvemos a declarar miApodo, miUid, miFoto, miCorreo.
+// Esos ya están en la Parte 1. Si los volvemos a declarar, se borran.
 var usuarioActual = null;
-var miApodo = '';
 var miUidFirebase = '';
 var chatActualId = null;
 var chatActualOtroUid = null;
 var chatActualOtroApodo = '';
 var monedasActuales = 500;
-var notificacionActual = null;
 var clienteAgora = null;
 var clienteLlamada = null;
 var pistaLocalVideo = null;
@@ -407,8 +438,7 @@ function cambiarTab(tipo) {
   document.getElementById('btnTabEntrar').className = esCrear ? 'btn-gris' : 'btn-rojo';
 }
 async function actualizarInfoLive() {
-  // Sin localStorage - usa la variable global o IndexedDB
-  var apodo = miApodo || await obtenerDato('apodo') || 'chuy';
+  var apodo = miApodo || await obtenerDato('apodo') || 'apodo';
   miApodo = apodo;
   var el = document.getElementById('apodoLive');
   if (el) el.textContent = '@' + apodo;
@@ -416,13 +446,13 @@ async function actualizarInfoLive() {
   miFoto = foto;
   var img = document.getElementById('fotoPerfilLive');
   var vacia = document.getElementById('fotoPerfilLiveVacia');
-  if (foto && img) { 
-    img.src = foto; 
-    img.style.display = 'block'; 
-    if (vacia) vacia.style.display = 'none'; 
+  if (foto && img) {
+    img.src = foto;
+    img.style.display = 'block';
+    if (vacia) vacia.style.display = 'none';
   } else {
     if (img) img.style.display = 'none';
-    if (vacia) vacia.style.display = 'block';
+    if (vacia) vacia.style.display = 'flex';
   }
 }
 async function crearCuenta() {
@@ -445,7 +475,6 @@ async function crearCuenta() {
     var datos = { uid: uid, nombre: nombre, apodo: apodo, correo: correo, edad: edad, pais: pais, foto: '', bio: '', monedas: 500, creado: Date.now() };
     await dbFirebase.ref('usuarios/' + uid).set(datos);
     await dbFirebase.ref('apodos/' + apodo).set(uid);
-    // Sin localStorage
     miApodo = apodo;
     miUid = uid;
     miCorreo = correo;
@@ -470,7 +499,6 @@ async function entrarCuenta() {
     miUid = uid;
     miFoto = datos.foto || '';
     miCorreo = correo;
-    // Sin localStorage - guardamos en IndexedDB
     await guardarDato('apodo', miApodo);
     await guardarDato('miUid', uid);
     await guardarDato('correo', correo);
@@ -480,7 +508,7 @@ async function entrarCuenta() {
     document.getElementById('pantallaLogin').classList.remove('show');
     document.getElementById('topNav').classList.add('show');
     mostrar('inicio');
-    escucharNotificaciones(uid);
+    // CORREGIDO: Ya no llamamos escucharNotificaciones aqui, solo en onAuthStateChanged para no duplicar
     actualizarInfoLive();
   } catch (e) { alert('Error al entrar: ' + e.message); }
 }
@@ -491,7 +519,6 @@ function olvidarPass() {
 }
 async function cerrarSesion() {
   try { await authFirebase.signOut(); } catch (e) {}
-  // Sin localStorage - borramos de IndexedDB
   miApodo = '';
   miFoto = '';
   miCorreo = '';
@@ -543,24 +570,17 @@ authFirebase.onAuthStateChanged(async function(user) {
     document.getElementById('topNav').classList.remove('show');
   }
 });
+// CORREGIDO: Solo queda UNA funcion cargarPerfil, usa la de la Parte 1 y le agrega stats y posts
 async function cargarPerfil() {
+  await cargarPerfilDesdeFirebase();
   var uid = miUid || await obtenerDato('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : '');
   if (!uid) return;
   var snap = await dbFirebase.ref('usuarios/' + uid).once('value');
   var d = snap.val() || {};
-  document.getElementById('nombrePerfil').textContent = d.nombre || 'Usuario';
-  document.getElementById('apodoPerfil').textContent = '@' + (d.apodo || '');
-  document.getElementById('inputBioPerfil').value = d.bio || '';
-  document.getElementById('inputApodoPerfil').value = d.apodo || '';
   document.getElementById('statMonedas').textContent = d.monedas != null ? d.monedas : 500;
-  document.getElementById('monedasPanel').textContent = d.monedas != null ? d.monedas : 500;
-  var foto = d.foto || miFoto || await obtenerDato('fotoPerfil') || '';
-  // Sincroniza la foto con la variable global
-  miFoto = foto;
-  if (foto) await guardarDato('fotoPerfil', foto);
-  var img = document.getElementById('fotoPerfilGrande');
-  var vacia = document.getElementById('fotoPerfilGrandeVacia');
-  if (foto) { img.src = foto; img.style.display = 'block'; vacia.style.display = 'none'; } else { img.style.display = 'none'; vacia.style.display = 'block'; }
+  var mp = document.getElementById('monedasPanel');
+  if (mp) mp.textContent = d.monedas != null ? d.monedas : 500;
+  if (d.monedas != null) monedasActuales = d.monedas;
   var snapPosts = await dbFirebase.ref('posts').orderByChild('uid').equalTo(uid).once('value');
   var html = '';
   snapPosts.forEach(function(c) {
@@ -573,29 +593,8 @@ async function cargarPerfil() {
   var snapSeg2 = await dbFirebase.ref('seguidos/' + uid).once('value');
   document.getElementById('statSeguidos').textContent = snapSeg2.numChildren();
 }
-async function guardarPerfil() {
-  var uid = miUid || await obtenerDato('miUid');
-  if (!uid) return alert('Entra primero');
-  var bio = document.getElementById('inputBioPerfil').value.trim();
-  var nuevoApodo = limpiarApodo(document.getElementById('inputApodoPerfil').value.trim());
-  var datosViejos = (await dbFirebase.ref('usuarios/' + uid).once('value')).val() || {};
-  var apodoViejo = datosViejos.apodo || '';
-  if (nuevoApodo && nuevoApodo !== apodoViejo) {
-    var existe = await dbFirebase.ref('apodos/' + nuevoApodo).once('value');
-    if (existe.val() && existe.val() !== uid) return alert('Ese apodo ya existe');
-    if (apodoViejo) await dbFirebase.ref('apodos/' + apodoViejo).remove();
-    await dbFirebase.ref('apodos/' + nuevoApodo).set(uid);
-    await dbFirebase.ref('usuarios/' + uid).update({ bio: bio, apodo: nuevoApodo });
-    // Sin localStorage - guardamos en IndexedDB y en variable
-    miApodo = nuevoApodo;
-    await guardarDato('apodo', nuevoApodo);
-  } else {
-    await dbFirebase.ref('usuarios/' + uid).update({ bio: bio });
-  }
-  alert('Perfil guardado');
-  cargarPerfil();
-  actualizarInfoLive(); 
-}
+// CORREGIDO: BORRAMOS guardarPerfil() viejo que se peleaba con guardarPerfilEnFirebase(). Ya no existe.
+// El boton ahora solo usa guardarPerfilEnFirebase() de la Parte 1.
 document.getElementById('inputFotoPerfil').addEventListener('change', async function(e) {
   var file = e.target.files[0];
   if (!file) return;
@@ -604,12 +603,11 @@ document.getElementById('inputFotoPerfil').addEventListener('change', async func
     var uid = miUid || await obtenerDato('miUid');
     if (!uid) return;
     await dbFirebase.ref('usuarios/' + uid).update({ foto: reader.result });
-    // Sin localStorage - guardamos en IndexedDB
     miFoto = reader.result;
     await guardarDato('fotoPerfil', reader.result);
     alert('Foto actualizada');
-    cargarPerfil();
-    actualizarInfoLive();
+    await cargarPerfil();
+    await actualizarInfoLive();
   };
   reader.readAsDataURL(file);
 });
@@ -667,51 +665,33 @@ async function borrarPost(postId) {
 async function buscarEnInicio() {
   var q = limpiarBusqueda(document.getElementById('inputBuscar').value);
   if (!q) return cargarFeed();
-
   try {
     var snap = await dbFirebase.ref('usuarios').once('value');
     var uidMio = miUid || await obtenerDato('miUid') || '';
-    
-    // La fuente de verdad: 1 usuario por apodo normalizado
-    // No por llave de Firebase, porque esas llaves están sucias con push()
     var vistos = new Map();
-
     snap.forEach(function(c) {
       var u = c.val() || {};
-      // Si el usuario no tiene uid guardado, usamos la llave
       var uid = u.uid || c.key;
       if (uid === uidMio) return;
-
-      // Normalizar DE VERDAD: sin @, sin espacios, en minúsculas
-      // Así " @Chuy ", "@chuy" y "chuy" son el mismo
       var apodoLimpio = String(u.apodo || '').replace(/^@+/, '').trim();
       var nombreLimpio = String(u.nombre || '').trim();
       if (!apodoLimpio) return;
-
       var clave = apodoLimpio.toLowerCase();
-      // Si ya vimos este apodo, no lo volvemos a agregar
-      // Nos quedamos con el primero, que es el original
       if (vistos.has(clave)) return;
-      vistos.set(clave, { uid: uid, apodo: apodoLimpio, nombre: nombreLimpio });
+      vistos.set(clave, { uid: uid, apodo: apodoLimpio, nombre: nombreLimpio, foto: u.foto || '' });
     });
-
     var html = '';
     vistos.forEach(function(u) {
       var ap = limpiarBusqueda(u.apodo);
       var nom = limpiarBusqueda(u.nombre);
       if (!ap.includes(q) && !nom.includes(q)) return;
-
-      // El @ SOLO se pone aquí al mostrar, nunca se guarda
       html += '<div class="friend" onclick="abrirChat(\'' + u.uid + '\',\'' + escaparHTML(u.apodo) + '\')">'
-        + '<div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div>'
+        + (u.foto ? '<img src="' + u.foto + '" style="width:44px;height:44px;border-radius:50%;object-fit:cover">' : '<div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div>')
         + '<div><b>@' + escaparHTML(u.apodo) + '</b><div style="font-size:12px;color:#aaa">' + escaparHTML(u.nombre) + '</div></div>'
-        + '</div><button class="btn-gris" style="width:auto">Chat</button></div>';
+        + '<button class="btn-gris" style="width:auto">Chat</button></div>';
     });
-
     document.getElementById('buscarResultados').innerHTML = html || '<p style="color:#aaa">Sin resultados para ' + escaparHTML(q) + '</p>';
-  } catch (e) {
-    console.log('Error buscar', e);
-  }
+  } catch (e) { console.log('Error buscar', e); }
 }
 async function seguirUsuario(uidOtro, apodoOtro) {
   var uidMio = miUid || await obtenerDato('miUid');
@@ -744,11 +724,13 @@ async function buscarAmigo() {
     var html = '';
     snap.forEach(function(c) {
       var u = c.val() || {};
-      if (c.key === uidMio) return;
+      // CORREGIDO: Usamos u.uid || c.key, no solo c.key
+      var uidReal = u.uid || c.key;
+      if (uidReal === uidMio) return;
       var ap = limpiarBusqueda(u.apodo || '');
       var nom = limpiarBusqueda(u.nombre || '');
       if (ap.includes(q) || nom.includes(q)) {
-        html += '<div class="friend" onclick="abrirChat(\'' + c.key + '\',\'' + escaparHTML(u.apodo || '') + '\')"><div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div><div><b>@' + escaparHTML(u.apodo || '') + '</b><div style="font-size:12px;color:#aaa">' + escaparHTML(u.nombre || '') + '</div></div><button class="btn-gris" style="width:auto">Chat</button></div>';
+        html += '<div class="friend" onclick="abrirChat(\'' + uidReal + '\',\'' + escaparHTML(u.apodo || '') + '\')"><div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div><div><b>@' + escaparHTML(u.apodo || '') + '</b><div style="font-size:12px;color:#aaa">' + escaparHTML(u.nombre || '') + '</div></div><button class="btn-gris" style="width:auto">Chat</button></div>';
       }
     });
     cont.innerHTML = html || '<p style="color:#aaa">No encontré a @' + escaparHTML(q) + '</p>';
@@ -767,13 +749,16 @@ async function cargarAmigos() {
     snap.forEach(function(c) {
       var id = c.key;
       if (!id.includes(uidMio)) return;
-      var partes = id.split('_');
-      var otroUid = partes[0] === uidMio ? partes[1] : partes[0];
+      // CORREGIDO: Ya no usamos split('_') que se rompe. Usamos replace para sacar el otro UID.
+      var otroUid = id.replace(uidMio, '').replace(/^_/, '').replace(/_$/, '');
+      // Si el id es a_b, al quitar uidMio queda _otro o otro_, lo limpiamos
+      if (!otroUid) return;
       promesas.push(
         dbFirebase.ref('usuarios/' + otroUid).once('value').then(function(snapU) {
           var u = snapU.val() || {};
           var apodoOtro = u.apodo || 'Usuario';
-          html += '<div class="friend" onclick="abrirChat(\'' + otroUid + '\',\'' + escaparHTML(apodoOtro) + '\')"><div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div><div><b>@' + escaparHTML(apodoOtro) + '</b><div style="font-size:12px;color:#aaa">Toca para abrir chat</div></div><button class="btn-gris" style="width:auto">Abrir</button></div>';
+          var fotoOtro = u.foto || '';
+          html += '<div class="friend" onclick="abrirChat(\'' + otroUid + '\',\'' + escaparHTML(apodoOtro) + '\')">' + (fotoOtro ? '<img src="' + fotoOtro + '" style="width:44px;height:44px;border-radius:50%;object-fit:cover">' : '<div style="width:44px;height:44px;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center">👤</div>') + '<div><b>@' + escaparHTML(apodoOtro) + '</b><div style="font-size:12px;color:#aaa">Toca para abrir chat</div></div><button class="btn-gris" style="width:auto">Abrir</button></div>';
         })
       );
     });
@@ -800,7 +785,8 @@ function idChatCon(otroUid) {
   if (!a || !b) return '';
   return a < b ? a + '_' + b : b + '_' + a;
 }
-async function abrirchat(otroUid, apodoOtro) {
+// CORREGIDO: Solo queda UNA funcion abrirChat. Borramos abrirchat y abrir_chat duplicadas.
+async function abrirChat(otroUid, apodoOtro) {
   chatActualOtroUid = otroUid;
   chatActualOtroApodo = apodoOtro || '';
   chatActualId = idChatCon(otroUid);
@@ -811,13 +797,18 @@ async function abrirchat(otroUid, apodoOtro) {
   }
   document.getElementById('nombreChat').textContent = chatActualOtroApodo || 'Chat';
   document.getElementById('apodoChat').textContent = '@' + chatActualOtroApodo;
+  var fotoChatEl = document.getElementById('fotoChat');
+  try {
+    var snapF = await dbFirebase.ref('usuarios/' + otroUid).once('value');
+    var uf = snapF.val() || {};
+    if (uf.foto && fotoChatEl) { fotoChatEl.src = uf.foto; fotoChatEl.style.display = 'block'; }
+    else if (fotoChatEl) fotoChatEl.style.display = 'none';
+  } catch(e) {}
   document.getElementById('bannerNoti').style.display = 'none';
   document.querySelectorAll('.pantalla').forEach(function(p){ p.classList.remove('show') });
   document.getElementById('pantallaChat').classList.add('show');
   escucharChat();
 }
-function abrirChat(otroUid, apodoOtro) { return abrirchat(otroUid, apodoOtro); }
-function abrir_chat(otroUid, apodoOtro) { return abrirchat(otroUid, apodoOtro); }
 function escucharChat() {
   if (!chatActualId) return;
   dbFirebase.ref('chats/' + chatActualId + '/mensajes').off();
@@ -943,7 +934,7 @@ function copiarLink() {
 }
 function cerrarCompartir() {
   document.getElementById('shareModal').classList.remove('show');
-}  
+}
 function abrirFotoGrande(src) {
   document.getElementById('imgFotoGrande').src = src;
   document.getElementById('modalFoto').classList.add('show');
@@ -978,12 +969,13 @@ async function salirDeLive() {
   }
   if (miRolLive === 'creador' && canalParaBorrar) {
     try { await dbFirebase.ref('lives/' + canalParaBorrar).remove(); } catch (e) {}
-    try { await dbFirebase.ref('comentarios_live/' + canalParaBorrar).remove(); } catch (e) {}
+    // CORREGIDO: Ya NO borramos comentarios_live al salir, para que no se borre el historial
   }
   document.getElementById('videoPrincipal').innerHTML = '';
   document.getElementById('listaComentarios').innerHTML = '';
   document.getElementById('estadoCam').textContent = 'Sin camara - Elige Transmitir, Ver o Unirte';
   estoyEnLive = false;
+  miRolLive = 'espectador';
   miCanalLiveActual = '';
   actualizarContadorLive();
 }
@@ -994,7 +986,7 @@ function verLiveDe(apodo) {
 async function unirmeComoCreador() {
   await salirDeLive();
   var canalDestino = obtenerCanal();
-  try { await dbFirebase.ref('comentarios_live/' + canalDestino).remove(); } catch(e) {}
+  // CORREGIDO: Ya NO borramos comentarios_live al transmitir
   document.getElementById('listaComentarios').innerHTML = '';
   var apodo = miApodo || await obtenerDato('apodo') || 'yo';
   var uidAgoraMio = uidAgora(apodo);
@@ -1015,6 +1007,11 @@ async function unirmeComoCreador() {
       actualizarContadorLive();
     });
     clienteAgora.on('user-unpublished', function(user) {
+      var t = document.getElementById('tile-' + user.uid);
+      if (t) t.remove();
+      actualizarContadorLive();
+    });
+    clienteAgora.on('user-left', function(user) {
       var t = document.getElementById('tile-' + user.uid);
       if (t) t.remove();
       actualizarContadorLive();
@@ -1043,6 +1040,7 @@ async function unirmeComoEspectador(canalForzado, apodoForzado) {
   var apodo = miApodo || await obtenerDato('apodo') || 'anon';
   var uidAgoraMio = uidAgora(apodo) + 500000;
   miCanalLiveActual = canalDestino;
+  miRolLive = 'espectador';
   document.getElementById('estadoCam').textContent = 'Entrando como espectador a ' + canalDestino + '...';
   try {
     var token = await obtenerToken(canalDestino, uidAgoraMio);
@@ -1095,16 +1093,34 @@ async function unirmeComoInvitadoCamara() {
         if (mediaType === 'audio') { user.audioTrack.play(); }
         actualizarContadorLive();
       });
+      clienteAgora.on('user-unpublished', function(user) {
+        var t = document.getElementById('tile-' + user.uid);
+        if (t) t.remove();
+        actualizarContadorLive();
+      });
+      clienteAgora.on('user-left', function(user) {
+        var t = document.getElementById('tile-' + user.uid);
+        if (t) t.remove();
+        actualizarContadorLive();
+      });
       await clienteAgora.setClientRole('host');
       await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, uidAgoraMio);
       miCanalLiveActual = canalDestino;
+    } else {
+      try { await clienteAgora.setClientRole('host'); } catch(e) {}
     }
+    // CORREGIDO: Si ya tenias pista vieja, la cerramos antes de crear otra
+    if (pistaLocalVideo) { try { pistaLocalVideo.stop(); pistaLocalVideo.close(); } catch(e) {} pistaLocalVideo = null; }
+    if (pistaLocalAudio) { try { pistaLocalAudio.stop(); pistaLocalAudio.close(); } catch(e) {} pistaLocalAudio = null; }
     pistaLocalAudio = await AgoraRTC.createMicrophoneAudioTrack();
     pistaLocalVideo = await AgoraRTC.createCameraVideoTrack();
     var tile = crearTile(uidAgoraMio, apodo);
     tile.innerHTML = '';
     pistaLocalVideo.play(tile);
     await clienteAgora.publish([pistaLocalAudio, pistaLocalVideo]);
+    // CORREGIDO: Ahora si marca que estas en vivo como invitado
+    estoyEnLive = true;
+    miRolLive = 'invitado';
     document.getElementById('estadoCam').textContent = '🎥 En vivo con camara en ' + canalDestino;
     escucharComentariosLive(canalDestino);
     actualizarContadorLive();
@@ -1125,14 +1141,31 @@ async function unirmeComoInvitadoAudio() {
         if (mediaType === 'audio') { user.audioTrack.play(); }
         actualizarContadorLive();
       });
+      clienteAgora.on('user-unpublished', function(user) {
+        var t = document.getElementById('tile-' + user.uid);
+        if (t) t.remove();
+        actualizarContadorLive();
+      });
+      clienteAgora.on('user-left', function(user) {
+        var t = document.getElementById('tile-' + user.uid);
+        if (t) t.remove();
+        actualizarContadorLive();
+      });
       await clienteAgora.setClientRole('host');
       await clienteAgora.join(APP_ID_AGORA, canalDestino, token0, uidAgoraMio);
       miCanalLiveActual = canalDestino;
+    } else {
+      try { await clienteAgora.setClientRole('host'); } catch(e) {}
     }
+    if (pistaLocalAudio) { try { pistaLocalAudio.stop(); pistaLocalAudio.close(); } catch(e) {} pistaLocalAudio = null; }
     pistaLocalAudio = await AgoraRTC.createMicrophoneAudioTrack();
     var tile = crearTile(uidAgoraMio, apodo);
     tile.innerHTML = '<div class="avatar">🎤</div>';
-    await clienteAgora.publish([pistaLlamadaAudio]);
+    // CORREGIDO: ESTE ERA EL BUG. Antes publicaba pistaLlamadaAudio (null). Ahora publica pistaLocalAudio.
+    await clienteAgora.publish([pistaLocalAudio]);
+    // CORREGIDO: Ahora si marca que estas en vivo como invitado
+    estoyEnLive = true;
+    miRolLive = 'invitado';
     document.getElementById('estadoCam').textContent = '🎤 En vivo con microfono en ' + canalDestino;
     escucharComentariosLive(canalDestino);
     actualizarContadorLive();
@@ -1173,10 +1206,15 @@ async function rechazarLlamada() {
 }
 async function entrarALlamada(canal, tipo, soyQuienLlama) {
   var apodo = miApodo || await obtenerDato('apodo') || 'anon';
-  var miUidLlamada = uidAgora(apodo);
+  // CORREGIDO: UID de llamada usa uid de Firebase, no apodo. Ya no chocan 2 con mismo apodo.
+  var uidMioFirebase = miUid || await obtenerDato('miUid') || (authFirebase.currentUser ? authFirebase.currentUser.uid : apodo);
+  var miUidLlamada = uidAgoraLlamada(uidMioFirebase);
   document.getElementById('llamadaBox').classList.add('show');
   document.getElementById('estadoLlamada').textContent = 'Conectando llamada ' + canal + '...';
   try {
+    if (clienteLlamada) { try { await clienteLlamada.leave(); } catch(e) {} clienteLlamada = null; }
+    if (pistaLlamadaAudio) { try { pistaLlamadaAudio.stop(); pistaLlamadaAudio.close(); } catch(e) {} pistaLlamadaAudio = null; }
+    if (pistaLlamadaVideo) { try { pistaLlamadaVideo.stop(); pistaLlamadaVideo.close(); } catch(e) {} pistaLlamadaVideo = null; }
     var token = await obtenerToken(canal, miUidLlamada);
     clienteLlamada = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
     clienteLlamada.on('user-published', async function(user, mediaType) {
