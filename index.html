@@ -341,14 +341,24 @@ function cambiarTab(tipo) {
   document.getElementById('btnTabCrear').className = esCrear ? 'btn-rojo' : 'btn-gris';
   document.getElementById('btnTabEntrar').className = esCrear ? 'btn-gris' : 'btn-rojo';
 }
-function actualizarInfoLive() {
-  var apodo = localStorage.getItem('apodo') || 'chuy';
+async function actualizarInfoLive() {
+  // Sin localStorage - usa la variable global o IndexedDB
+  var apodo = miApodo || await obtenerDato('apodo') || 'chuy';
+  miApodo = apodo;
   var el = document.getElementById('apodoLive');
   if (el) el.textContent = '@' + apodo;
-  var foto = localStorage.getItem('fotoPerfil') || '';
+  var foto = miFoto || await obtenerDato('fotoPerfil') || '';
+  miFoto = foto;
   var img = document.getElementById('fotoPerfilLive');
   var vacia = document.getElementById('fotoPerfilLiveVacia');
-  if (foto && img) { img.src = foto; img.style.display = 'block'; if (vacia) vacia.style.display = 'none'; }
+  if (foto && img) { 
+    img.src = foto; 
+    img.style.display = 'block'; 
+    if (vacia) vacia.style.display = 'none'; 
+  } else {
+    if (img) img.style.display = 'none';
+    if (vacia) vacia.style.display = 'block';
+  }
 }
 async function crearCuenta() {
   try {
@@ -385,14 +395,20 @@ async function entrarCuenta() {
     var snap = await dbFirebase.ref('usuarios/' + uid).once('value');
     var datos = snap.val() || {};
     miApodo = datos.apodo || '';
-    localStorage.setItem('apodo', miApodo);
-    localStorage.setItem('miUid', uid);
-    localStorage.setItem('fotoPerfil', datos.foto || '');
+    miUid = uid;
+    miFoto = datos.foto || '';
+    miCorreo = correo;
+    // Sin localStorage - guardamos en IndexedDB
+    await guardarDato('apodo', miApodo);
+    await guardarDato('miUid', uid);
+    await guardarDato('correo', correo);
+    await guardarDato('fotoPerfil', miFoto);
     if (miApodo) { try { await dbFirebase.ref('apodos/' + limpiarApodo(miApodo)).set(uid); } catch (e) {} }
     document.getElementById('pantallaLogin').classList.remove('show');
     document.getElementById('topNav').classList.add('show');
     mostrar('inicio');
     escucharNotificaciones(uid);
+    actualizarInfoLive();
   } catch (e) { alert('Error al entrar: ' + e.message); }
 }
 function olvidarPass() {
@@ -400,8 +416,18 @@ function olvidarPass() {
   if (!correo) return alert('Escribe tu correo primero');
   authFirebase.sendPasswordResetEmail(correo).then(function(){ alert('Te mandamos el codigo a tu correo'); }).catch(function(e){ alert(e.message); });
 }
-function cerrarSesion() {
-  authFirebase.signOut().then(function(){ localStorage.removeItem('apodo'); localStorage.removeItem('miUid'); location.reload(); });
+async function cerrarSesion() {
+  try { await authFirebase.signOut(); } catch (e) {}
+  // Sin localStorage - borramos de IndexedDB
+  miApodo = '';
+  miFoto = '';
+  miCorreo = '';
+  miUid = '';
+  await guardarDato('apodo', '');
+  await guardarDato('miUid', '');
+  await guardarDato('correo', '');
+  await guardarDato('fotoPerfil', '');
+  location.reload();
 }
 async function borrarCuenta() {
   if (!confirm('¿Seguro que quieres borrar tu cuenta y todo?')) return;
@@ -467,7 +493,7 @@ async function cargarPerfil() {
   document.getElementById('statSeguidos').textContent = snapSeg2.numChildren();
 }
 async function guardarPerfil() {
-  var uid = localStorage.getItem('miUid');
+  var uid = miUid || await obtenerDato('miUid');
   if (!uid) return alert('Entra primero');
   var bio = document.getElementById('inputBioPerfil').value.trim();
   var nuevoApodo = limpiarApodo(document.getElementById('inputApodoPerfil').value.trim());
@@ -479,8 +505,9 @@ async function guardarPerfil() {
     if (apodoViejo) await dbFirebase.ref('apodos/' + apodoViejo).remove();
     await dbFirebase.ref('apodos/' + nuevoApodo).set(uid);
     await dbFirebase.ref('usuarios/' + uid).update({ bio: bio, apodo: nuevoApodo });
-    localStorage.setItem('apodo', nuevoApodo);
+    // Sin localStorage - guardamos en IndexedDB y en variable
     miApodo = nuevoApodo;
+    await guardarDato('apodo', nuevoApodo);
   } else {
     await dbFirebase.ref('usuarios/' + uid).update({ bio: bio });
   }
@@ -493,10 +520,12 @@ document.getElementById('inputFotoPerfil').addEventListener('change', async func
   if (!file) return;
   var reader = new FileReader();
   reader.onload = async function() {
-    var uid = localStorage.getItem('miUid');
+    var uid = miUid || await obtenerDato('miUid');
     if (!uid) return;
     await dbFirebase.ref('usuarios/' + uid).update({ foto: reader.result });
-    localStorage.setItem('fotoPerfil', reader.result);
+    // Sin localStorage - guardamos en IndexedDB
+    miFoto = reader.result;
+    await guardarDato('fotoPerfil', reader.result);
     alert('Foto actualizada');
     cargarPerfil();
     actualizarInfoLive();
