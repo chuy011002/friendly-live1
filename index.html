@@ -284,7 +284,7 @@ textarea { resize: vertical; min-height: 70px; }
 <div class="buscar-row"><input id="inputBuscar" placeholder="Buscar usuario, apodo o publicacion..." onkeydown="if(event.key==='Enter') buscarEnInicio()"><button type="button" class="btn-buscar" onclick="buscarEnInicio()">Buscar</button></div>
 <div id="buscarResultados"></div><div id="bannerLiveInicio"></div>
 <div class="card"><textarea id="inputPost" placeholder="Que estas pensando?"></textarea><select id="tipoPost"><option value="foto">Publicacion / Foto</option><option value="video">Video</option><option value="historia">Historia</option><option value="nota">Nota</option></select><label class="btn-gris" style="display:block;text-align:center;cursor:pointer">Subir foto / video<input type="file" id="inputArchivoPost" accept="image/*,video/*" style="display:none"></label><span id="nombreArchivoPost" style="font-size:12px;color:#aaa"></span><button type="button" id="btnPublicar" class="btn-rojo" onclick="publicarPost()">Publicar</button></div>
-<div id="feed"></div><button type="button" class="btn-gris" style="width:100%" onclick="cargarFeed()">Actualizar feed</button>
+<div id="feed"></div><button type="button" class="btn-gris" style="width:100%" onclick="cargarFeed(true)">Actualizar feed</button>
 </div>
 <div id="pantallaVivo" class="pantalla">
 <h2>En Vivo</h2>
@@ -425,7 +425,7 @@ function mostrar(nombre) {
   if (btn) btn.classList.add('activo');
   if (nombre === 'perfil') cargarPerfil();
   if (nombre === 'mensajes') cargarAmigos();
-  if (nombre === 'inicio') cargarFeed();
+  if (nombre === 'inicio' && !feedYaCargado) cargarFeed(true);
   if (nombre === 'vivo') actualizarInfoLive();
   if (nombre === 'lives') cargarLivesDemo();
 }
@@ -632,24 +632,62 @@ async function publicarPost() {
   }
   if (file) { var r = new FileReader(); r.onload = function(){ guardar(r.result); }; r.readAsDataURL(file); } else guardar('');
 }
-async function cargarFeed() {
-  var snap = await dbFirebase.ref('posts').orderByChild('fecha').limitToLast(30).once('value');
-  var arr = [];
-  snap.forEach(function(c){ arr.push({ key: c.key, v: c.val() }); });
-  arr.reverse();
-  var html = '';
-  arr.forEach(function(item) {
-    var p = item.v;
-    html += '<div class="card"><div style="display:flex;gap:8px;align-items:center">' + (p.foto ? '<img src="' + p.foto + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover">' : '<div style="width:36px;height:36px;border-radius:50%;background:#333;display:flex;align-items:center;justify-content:center">👤</div>') + '<b>@' + escaparHTML(p.apodo || '') + '</b><button class="btn-gris" style="width:auto;margin-left:auto" onclick="seguirUsuario(\'' + p.uid + '\',\'' + escaparHTML(p.apodo || '') + '\')">Seguir</button></div><p style="margin:8px 0">' + escaparHTML(p.texto || '') + '</p>' + (p.imagen ? '<img src="' + p.imagen + '" class="post-img">' : '') + '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn-gris" onclick="darLike(\'' + item.key + '\')">❤️ ' + (p.likes || 0) + '</button><button class="btn-gris" onclick="abrirChat(\'' + p.uid + '\',\'' + escaparHTML(p.apodo || '') + '\')">Chat</button></div></div>';
-  });
-  document.getElementById('feed').innerHTML = html || '<p style="color:#aaa">Sin publicaciones aun. Se el primero!</p>';
-  var snapL = await dbFirebase.ref('lives').once('value');
-  var livesHtml = '';
-  snapL.forEach(function(c) {
-    var l = c.val();
-    if (l && l.activo) livesHtml += '<div class="bannerLive"><span>🔴 @' + escaparHTML(l.apodo) + ' en vivo</span><button onclick="verLiveDe(\'' + escaparHTML(l.apodo) + '\')">Ver</button></div>';
-  });
-  document.getElementById('bannerLiveInicio').innerHTML = livesHtml;
+async function cargarFeed(reset) {
+  if (cargandoFeed) return;
+  if (reset) {
+    ultimoPostFecha = null;
+    yaNoHayMasPosts = false;
+    feedYaCargado = false;
+    document.getElementById('feed').innerHTML = '<p style="color:#aaa;text-align:center">Cargando...</p>';
+  }
+  if (yaNoHayMasPosts && !reset) return;
+
+  cargandoFeed = true;
+  try {
+    var query = dbFirebase.ref('posts').orderByChild('fecha');
+    if (ultimoPostFecha) query = query.endBefore(ultimoPostFecha);
+    query = query.limitToLast(5);
+
+    var snap = await query.once('value');
+    var arr = [];
+    snap.forEach(function(c){ arr.push({ key: c.key, v: c.val() }); });
+    arr.reverse();
+
+    if (arr.length === 0) {
+      yaNoHayMasPosts = true;
+      if (reset || !feedYaCargado) document.getElementById('feed').innerHTML = '<p style="color:#aaa">Sin publicaciones aun. Se el primero!</p>';
+      else document.getElementById('feed').innerHTML += '<p style="color:#aaa;text-align:center;margin:10px">Ya no hay más posts</p>';
+      cargandoFeed = false;
+      return;
+    }
+
+    ultimoPostFecha = arr[arr.length - 1].v.fecha;
+
+    var html = '';
+    arr.forEach(function(item) {
+      var p = item.v;
+      html += '<div class="card"><div style="display:flex;gap:8px;align-items:center">' + (p.foto ? '<img src="' + p.foto + '" loading="lazy" style="width:36px;height:36px;border-radius:50%;object-fit:cover">' : '<div style="width:36px;height:36px;border-radius:50%;background:#333;display:flex;align-items:center;justify-content:center">👤</div>') + '<b>@' + escaparHTML(p.apodo || '') + '</b><button class="btn-gris" style="width:auto;margin-left:auto" onclick="seguirUsuario(\'' + p.uid + '\',\'' + escaparHTML(p.apodo || '') + '\')">Seguir</button></div><p style="margin:8px 0">' + escaparHTML(p.texto || '') + '</p>' + (p.imagen ? '<img src="' + p.imagen + '" loading="lazy" class="post-img">' : '') + '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn-gris" onclick="darLike(\'' + item.key + '\')">❤️ ' + (p.likes || 0) + '</button><button class="btn-gris" onclick="abrirChat(\'' + p.uid + '\',\'' + escaparHTML(p.apodo || '') + '\')">Chat</button></div></div>';
+    });
+
+    if (reset || !feedYaCargado) document.getElementById('feed').innerHTML = html;
+    else document.getElementById('feed').innerHTML += html;
+
+    feedYaCargado = true;
+    if (arr.length < 5) yaNoHayMasPosts = true;
+
+    if (reset || !window.bannerLiveCargado) {
+      window.bannerLiveCargado = true;
+      var snapL = await dbFirebase.ref('lives').once('value');
+      var livesHtml = '';
+      snapL.forEach(function(c) {
+        var l = c.val();
+        if (l && l.activo) livesHtml += '<div class="bannerLive"><span>🔴 @' + escaparHTML(l.apodo) + ' en vivo</span><button onclick="verLiveDe(\'' + escaparHTML(l.apodo) + '\')">Ver</button></div>';
+      });
+      document.getElementById('bannerLiveInicio').innerHTML = livesHtml;
+    }
+
+  } catch(e) { console.log('Error feed', e); }
+  cargandoFeed = false;
 }
 async function darLike(postId) {
   var ref = dbFirebase.ref('posts/' + postId + '/likes');
